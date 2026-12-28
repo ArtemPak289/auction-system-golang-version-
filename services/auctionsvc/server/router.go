@@ -32,6 +32,7 @@ func New(cfg config.Config, svc *service.Service, st *store.Store, uc *client.Us
 
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
+	s.web(r)
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
 		shared.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -90,10 +91,14 @@ func (s *Server) handleGetAuction(w http.ResponseWriter, r *http.Request) {
 		shared.WriteError(w, http.StatusNotFound, "not found")
 		return
 	}
-	active, _ := s.store.ActiveBids(r.Context(), a.ID)
+	active, err := s.store.ActiveBids(r.Context(), a.ID)
+	if err != nil {
+		shared.WriteError(w, 500, "cannot load bids")
+		return
+	}
 	shared.WriteJSON(w, http.StatusOK, map[string]any{
-		"auction":     a,
-		"activeBids":  active,
+		"auction":    a,
+		"activeBids": active,
 	})
 }
 
@@ -183,7 +188,7 @@ func (s *Server) Scheduler(ctx context.Context, interval time.Duration) {
 
 func (s *Server) tick(ctx context.Context) {
 	now := time.Now()
-	auctions, err := s.store.ListAuctions(ctx)
+	auctions, err := s.store.Due(ctx, now)
 	if err != nil {
 		return
 	}

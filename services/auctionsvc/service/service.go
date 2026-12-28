@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
-	"auction-system/auctionsvc/client"
 	"auction-system/auctionsvc/model"
 	"auction-system/auctionsvc/store"
 	"auction-system/shared"
@@ -17,13 +17,6 @@ import (
 
 type Service struct {
 	store *store.Store
-	users *client.UserClient
-	cfg   AdminConfig
-}
-
-type AdminConfig struct {
-	AdminToken    string
-	InternalToken string
 }
 
 type CreateAuctionPayload struct {
@@ -39,29 +32,49 @@ type CreateAuctionPayload struct {
 	AntiSnipingExtendSeconds int       `json:"antiSnipingExtendSeconds"`
 }
 
-func New(s *store.Store, uc *client.UserClient, cfg AdminConfig) *Service {
-	return &Service{store: s, users: uc, cfg: cfg}
+func New(st *store.Store) *Service { return &Service{store: st} }
+
+func (p CreateAuctionPayload) validate() error {
+	if strings.TrimSpace(p.Title) == "" || len(p.Title) > 180 || len(p.Description) > 4000 {
+		return errors.New("enter a title and a shorter description")
+	}
+	if p.TotalItems < 1 || p.ItemsPerRound < 1 || p.ItemsPerRound > p.TotalItems {
+		return errors.New("invalid item counts")
+	}
+	if p.BasePrice < 1 || p.MinIncrement < 1 {
+		return errors.New("price and increment must be positive")
+	}
+	if p.RoundDurationSeconds < 1 || p.RoundDurationSeconds > 31536000 || p.AntiSnipingWindowSeconds < 0 || p.AntiSnipingExtendSeconds < 0 || p.AntiSnipingExtendSeconds > 31536000 || p.AntiSnipingWindowSeconds > 31536000 {
+		return errors.New("invalid round timing")
+	}
+	return nil
 }
 
 func (s *Service) CreateAuction(ctx context.Context, payload CreateAuctionPayload, actor *shared.UserContext) (*model.Auction, error) {
 	if actor == nil || actor.Role != "admin" {
 		return nil, errors.New("admin required")
 	}
+	if err := payload.validate(); err != nil {
+		return nil, err
+	}
+	if payload.StartAt.IsZero() {
+		payload.StartAt = time.Now()
+	}
 	a := &model.Auction{
-		Title:                   payload.Title,
-		Description:             payload.Description,
-		TotalItems:              payload.TotalItems,
-		ItemsPerRound:           payload.ItemsPerRound,
-		BasePrice:               payload.BasePrice,
-		MinIncrement:            payload.MinIncrement,
-		StartAt:                 payload.StartAt,
-		RoundDurationSeconds:    payload.RoundDurationSeconds,
+		Title:                    payload.Title,
+		Description:              payload.Description,
+		TotalItems:               payload.TotalItems,
+		ItemsPerRound:            payload.ItemsPerRound,
+		BasePrice:                payload.BasePrice,
+		MinIncrement:             payload.MinIncrement,
+		StartAt:                  payload.StartAt,
+		RoundDurationSeconds:     payload.RoundDurationSeconds,
 		AntiSnipingWindowSeconds: payload.AntiSnipingWindowSeconds,
 		AntiSnipingExtendSeconds: payload.AntiSnipingExtendSeconds,
-		Status:                  model.StatusScheduled,
-		CurrentRound:            0,
-		MintedCount:             0,
-		Rounds:                  []model.RoundSummary{},
+		Status:                   model.StatusScheduled,
+		CurrentRound:             0,
+		MintedCount:              0,
+		Rounds:                   []model.RoundSummary{},
 	}
 	if err := s.store.CreateAuction(ctx, a); err != nil {
 		return nil, err
@@ -75,6 +88,15 @@ func (s *Service) CreateAuction(ctx context.Context, payload CreateAuctionPayloa
 }
 
 func (s *Service) StartAuction(ctx context.Context, id string) (*model.Auction, error) {
+	var result *model.Auction
+	err := s.store.WithTransaction(ctx, func(sc mongo.SessionContext) error {
+		var err error
+		result, err = s.start(sc, id)
+		return err
+	})
+	return result, err
+}
+func (s *Service) start(ctx context.Context, id string) (*model.Auction, error) {
 	a, err := s.store.GetAuction(ctx, id)
 	if err != nil {
 		return nil, err
@@ -82,19 +104,11 @@ func (s *Service) StartAuction(ctx context.Context, id string) (*model.Auction, 
 	if a.Status == model.StatusRunning {
 		return a, nil
 	}
-	now := time.Now()
+	if a.Status != model.StatusScheduled {
+		return nil, errors.New("auction cannot be restarted")
+	}
 	a.Status = model.StatusRunning
-	a.CurrentRound = 1
-	end := now.Add(time.Duration(a.RoundDurationSeconds) * time.Second)
-	a.Rounds = append(a.Rounds, model.RoundSummary{
-		RoundNumber: 1,
-		StartAt:     now,
-		PlannedEnd:  end,
-		EndAt:       &end,
-		Status:      "running",
-		ExtensionMs: 0,
-		Winners:     []model.RoundWinner{},
-	})
+	s.startNextRound(a)
 	if err := s.store.SaveAuction(ctx, a); err != nil {
 		return nil, err
 	}
@@ -107,9 +121,18 @@ func (s *Service) StartAuction(ctx context.Context, id string) (*model.Auction, 
 }
 
 func (s *Service) PlaceBid(ctx context.Context, auctionID string, user *shared.UserContext, amount int64, bidID string) (*model.Bid, error) {
-	if user == nil {
-		return nil, errors.New("auth required")
+	if user == nil || amount <= 0 {
+		return nil, errors.New("a user and positive amount are required")
 	}
+	var result *model.Bid
+	err := s.store.WithTransaction(ctx, func(sc mongo.SessionContext) error {
+		var err error
+		result, err = s.place(sc, auctionID, user, amount, bidID)
+		return err
+	})
+	return result, err
+}
+func (s *Service) place(ctx context.Context, auctionID string, user *shared.UserContext, amount int64, bidID string) (*model.Bid, error) {
 	a, err := s.store.GetAuction(ctx, auctionID)
 	if err != nil {
 		return nil, err
@@ -121,13 +144,16 @@ func (s *Service) PlaceBid(ctx context.Context, auctionID string, user *shared.U
 	if activeRound == nil || activeRound.Status != "running" {
 		return nil, errors.New("round not running")
 	}
+	if activeRound.EndAt == nil || !time.Now().Before(*activeRound.EndAt) {
+		return nil, errors.New("round has closed")
+	}
 	var existing *model.Bid
 	if bidID != "" {
 		existing, err = s.store.FindBid(ctx, bidID)
 		if err != nil {
 			return nil, err
 		}
-		if existing.UserID.Hex() != user.ID {
+		if existing.AuctionID != a.ID || existing.UserID.Hex() != user.ID {
 			return nil, errors.New("cannot modify other bid")
 		}
 		if existing.Status != model.BidActive {
@@ -137,7 +163,7 @@ func (s *Service) PlaceBid(ctx context.Context, auctionID string, user *shared.U
 			return nil, errors.New("increment too small")
 		}
 		delta := amount - existing.Amount
-		if err := s.users.Lock(existing.UserID.Hex(), delta); err != nil {
+		if err := s.store.Wallet(ctx, existing.UserID, -delta, delta); err != nil {
 			return nil, err
 		}
 		existing.Amount = amount
@@ -150,15 +176,15 @@ func (s *Service) PlaceBid(ctx context.Context, auctionID string, user *shared.U
 		if amount < a.BasePrice {
 			return nil, errors.New("below base price")
 		}
-		if err := s.users.Lock(user.ID, amount); err != nil {
+		if err := s.store.Wallet(ctx, mustObj(user.ID), -amount, amount); err != nil {
 			return nil, err
 		}
 		b := &model.Bid{
-			AuctionID:  a.ID,
-			UserID:     mustObj(user.ID),
-			Amount:     amount,
-			Locked:     amount,
-			Status:     model.BidActive,
+			AuctionID:   a.ID,
+			UserID:      mustObj(user.ID),
+			Amount:      amount,
+			Locked:      amount,
+			Status:      model.BidActive,
 			RoundPlaced: a.CurrentRound,
 		}
 		if err := s.store.InsertBid(ctx, b); err != nil {
@@ -239,7 +265,7 @@ func (s *Service) FinalizeRound(ctx context.Context, a *model.Auction) error {
 			if err := s.store.UpdateBid(txctx, &w); err != nil {
 				return err
 			}
-			if err := s.users.Consume(w.UserID.Hex(), w.Locked); err != nil {
+			if err := s.store.Wallet(txctx, w.UserID, 0, -w.Locked); err != nil {
 				return err
 			}
 			round.Winners = append(round.Winners, model.RoundWinner{
@@ -267,12 +293,11 @@ func (s *Service) FinalizeRound(ctx context.Context, a *model.Auction) error {
 		if err := s.store.SaveAuction(txctx, fresh); err != nil {
 			return err
 		}
-		_ = s.store.AppendEvent(ctx, &model.Event{
+		return s.store.AppendEvent(txctx, &model.Event{
 			Kind:      model.EventRoundClosed,
 			AuctionID: fresh.ID,
-			Message:   fmt.Sprintf("Round %d closed", fresh.CurrentRound),
+			Message:   fmt.Sprintf("Round %d closed", round.RoundNumber),
 		})
-		return nil
 	})
 }
 
@@ -286,7 +311,7 @@ func (s *Service) refundRemaining(ctx context.Context, auctionID string) error {
 		if err := s.store.UpdateBid(ctx, &b); err != nil {
 			return err
 		}
-		if err := s.users.Unlock(b.UserID.Hex(), b.Locked); err != nil {
+		if err := s.store.Wallet(ctx, b.UserID, b.Locked, -b.Locked); err != nil {
 			return err
 		}
 	}

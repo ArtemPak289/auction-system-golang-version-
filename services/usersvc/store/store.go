@@ -36,7 +36,7 @@ func (s *Store) Close(ctx context.Context) error {
 
 func (s *Store) CreateUser(ctx context.Context, username string, role model.Role, initialBalance int64) (*model.User, error) {
 	now := time.Now()
-	u := model.User{
+	u := model.User{ID: primitive.NewObjectID(),
 		Username:  username,
 		Role:      role,
 		APIKey:    uuid.NewString(),

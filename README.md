@@ -1,23 +1,41 @@
-## Telegram-style Gift Auctions — Go Microservices
+# Edition · Gift auctions
 
-This directory rewrites the auction system as Go microservices:
-- `services/usersvc`: users, roles, API keys, balances/locked funds, portfolio.
-- `services/auctionsvc`: auctions, rounds, bids, anti-sniping, event feed, scheduler.
-- Shared utilities in `pkg/shared`.
+Browse scheduled and live lots, place or raise a bid and watch the round
+countdown. Every edition has an illustration generated locally from its ID.
+This is a practice market. Deposits are simulated and there is no payment processor.
 
-### Quick start (Docker)
+## Start locally
+
+```sh
+export ADMIN_TOKEN=$(openssl rand -hex 32)
+export INTERNAL_TOKEN=$(openssl rand -hex 32)
+docker compose up -d --build
 ```
-cd "auction-system(golang version)"
-docker-compose up --build
-```
-Services:
-- usersvc: http://localhost:8081
-- auctionsvc: http://localhost:8080
-- Mongo (replica set): mongodb://localhost:27017/?replicaSet=rs0
 
-Default secrets (change for real use):
-- INTERNAL_TOKEN=secret-internal (service-to-service wallet ops)
-- ADMIN_TOKEN=changeme-admin (admin-only actions)
+Open http://localhost:8080. Choose **Sign in** to create a bidder, save the
+returned API key and add practice funds. Keys stay in page memory. Reloading
+signs you out. The web client displays dollars and sends integer cents.
+The account view shows available and locked amounts. See individual auctions
+for bid history and winners.
+
+For a fresh database, create an admin from the same shell, then sign in
+with the returned API key and choose **New auction**.
+
+```sh
+curl -s http://localhost:8081/users -H "X-Admin-Token: $ADMIN_TOKEN" \
+ -H 'Content-Type: application/json' -d '{"username":"Curator","role":"admin"}'
+```
+
+The user service handles registration, API keys and deposits. Both services
+must use the **same MongoDB replica set**. The auction service needs read
+and write access to the user database (`USERS_DB`, default `usersvc`) so a
+bid, its wallet movement and round settlement can share transactions.
+Set this variable to the user service's `MONGO_DB` when customizing names.
+The web client is embedded in the auction server. No Node build is needed.
+
+```sh
+go test -race ./services/auctionsvc/... ./services/usersvc/... ./pkg/shared/...
+```
 
 ### API highlights
 **usersvc**
@@ -37,7 +55,7 @@ Default secrets (change for real use):
 
 Auth model:
 - Each user has an API key (returned on create). Clients send `Authorization: Bearer <apiKey>`.
-- Admin-only endpoints require admin role (validated via usersvc) and optionally `ADMIN_TOKEN` in env.
+- Admin-only endpoints require admin role (validated via usersvc) and an admin account created using `ADMIN_TOKEN`.
 - Service-to-service wallet calls require `X-Internal-Token`.
 
 ### Local development (without Docker)
@@ -54,7 +72,7 @@ Auth model:
 3) Auctionsvc:
    ```
    cd services/auctionsvc
-   MONGO_URI=mongodb://localhost:27017 MONGO_DB=auctionsvc USERSVC_URL=http://localhost:8081 INTERNAL_TOKEN=secret-internal go run .
+   MONGO_URI=mongodb://localhost:27017 MONGO_DB=auctionsvc USERSVC_URL=http://localhost:8081 go run .
    ```
 
 ### Notes
@@ -62,3 +80,8 @@ Auth model:
 - Auctions enforce anti-sniping by extending the round when bids land inside the window.
 - Event feed is stored per auction for UI/activity streams.
 - Scheduler interval configurable via `SCHEDULER_INTERVAL_MS`.
+
+For the optional settlement regression, set `AUCTION_TEST_URI` to a local
+test replica set before running the tests. It creates and drops two randomly
+named databases, exercises late and unaffordable bids, and checks the final
+balances after repeated settlement.

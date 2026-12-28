@@ -9,6 +9,7 @@ type Config struct {
 	Port            string
 	MongoURI        string
 	Database        string
+	UsersDB         string
 	UsersvcURL      string
 	InternalToken   string
 	AdminToken      string
@@ -25,9 +26,9 @@ func Load() Config {
 		db = "auctionsvc"
 	}
 	return Config{
-		Port:            port,
-		MongoURI:        getenv("MONGO_URI", "mongodb://localhost:27017/?replicaSet=rs0"),
-		Database:        db,
+		Port:     port,
+		MongoURI: getenv("MONGO_URI", "mongodb://localhost:27017/?replicaSet=rs0"),
+		Database: db, UsersDB: getenv("USERS_DB", "usersvc"),
 		UsersvcURL:      getenv("USERSVC_URL", "http://localhost:8081"),
 		InternalToken:   os.Getenv("INTERNAL_TOKEN"),
 		AdminToken:      os.Getenv("ADMIN_TOKEN"),

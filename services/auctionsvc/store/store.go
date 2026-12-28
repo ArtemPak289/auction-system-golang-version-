@@ -15,19 +15,20 @@ import (
 
 type Store struct {
 	client   *mongo.Client
+	users    *mongo.Collection
 	auctions *mongo.Collection
 	bids     *mongo.Collection
 	events   *mongo.Collection
 }
 
-func New(ctx context.Context, uri, db string) (*Store, error) {
+func New(ctx context.Context, uri, db, usersDB string) (*Store, error) {
 	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
 	if err != nil {
 		return nil, err
 	}
 	d := client.Database(db)
 	return &Store{
-		client:   client,
+		client: client, users: client.Database(usersDB).Collection("users"),
 		auctions: d.Collection("auctions"),
 		bids:     d.Collection("bids"),
 		events:   d.Collection("events"),
@@ -40,6 +41,7 @@ func (s *Store) Close(ctx context.Context) error {
 
 func (s *Store) CreateAuction(ctx context.Context, a *model.Auction) error {
 	now := time.Now()
+	a.ID = primitive.NewObjectID()
 	a.CreatedAt = now
 	a.UpdatedAt = now
 	if a.Status == "" {
@@ -55,7 +57,7 @@ func (s *Store) ListAuctions(ctx context.Context) ([]model.Auction, error) {
 		return nil, err
 	}
 	defer cur.Close(ctx)
-	var res []model.Auction
+	res := []model.Auction{}
 	if err := cur.All(ctx, &res); err != nil {
 		return nil, err
 	}
@@ -83,6 +85,7 @@ func (s *Store) SaveAuction(ctx context.Context, a *model.Auction) error {
 
 func (s *Store) InsertBid(ctx context.Context, b *model.Bid) error {
 	now := time.Now()
+	b.ID = primitive.NewObjectID()
 	b.CreatedAt = now
 	b.UpdatedAt = now
 	_, err := s.bids.InsertOne(ctx, b)
@@ -109,7 +112,7 @@ func (s *Store) FindBid(ctx context.Context, id string) (*model.Bid, error) {
 }
 
 func (s *Store) ActiveBids(ctx context.Context, auctionID primitive.ObjectID) ([]model.Bid, error) {
-	cur, err := s.bids.Find(ctx, bson.M{"auctionId": auctionID, "status": model.BidActive}, options.Find().SetSort(bson.D{{Key: "amount", Value: -1}, {Key: "createdAt", Value: 1}}))
+	cur, err := s.bids.Find(ctx, bson.M{"auctionId": auctionID, "status": model.BidActive}, options.Find().SetSort(bson.D{{Key: "amount", Value: -1}, {Key: "createdAt", Value: 1}, {Key: "_id", Value: 1}}))
 	if err != nil {
 		return nil, err
 	}
@@ -154,22 +157,44 @@ func (s *Store) WithTransaction(ctx context.Context, fn func(sessCtx mongo.Sessi
 		return err
 	}
 	defer sess.EndSession(ctx)
-	return mongo.WithSession(ctx, sess, func(sc mongo.SessionContext) error {
-		if err := sc.StartTransaction(); err != nil {
-			return err
-		}
-		if err := fn(sc); err != nil {
-			_ = sc.AbortTransaction(sc)
-			return err
-		}
-		return sc.CommitTransaction(sc)
+	_, err = sess.WithTransaction(ctx, func(sc mongo.SessionContext) (any, error) {
+		return nil, fn(sc)
 	})
+	return err
 }
 
-func Ensure(err error) {
-	if err != nil {
-		panic(err)
+// Move funds in the same replica-set transaction as the auction and bid.
+// HTTP calls cannot be rolled back, and Mongo may retry the callback.
+func (s *Store) Wallet(ctx context.Context, user primitive.ObjectID, balance, locked int64) error {
+	filter := bson.M{"_id": user}
+	if balance < 0 {
+		filter["balance"] = bson.M{"$gte": -balance}
 	}
+	if locked < 0 {
+		filter["locked"] = bson.M{"$gte": -locked}
+	}
+	result, err := s.users.UpdateOne(ctx, filter, bson.M{"$inc": bson.M{"balance": balance, "locked": locked}, "$set": bson.M{"updatedAt": time.Now()}})
+	if err != nil {
+		return err
+	}
+	if result.MatchedCount != 1 {
+		return errors.New("insufficient funds")
+	}
+	return nil
 }
 
-var ErrInsufficient = errors.New("insufficient funds")
+// Only load IDs that actually need work. Full rounds are re-read in the transaction.
+func (s *Store) Due(ctx context.Context, now time.Time) ([]model.Auction, error) {
+	filter := bson.M{"$or": bson.A{
+		bson.M{"status": model.StatusScheduled, "startAt": bson.M{"$lte": now}},
+		bson.M{"status": model.StatusRunning, "rounds": bson.M{"$elemMatch": bson.M{"status": "running", "endAt": bson.M{"$lte": now}}}},
+	}}
+	cur, err := s.auctions.Find(ctx, filter, options.Find().SetProjection(bson.M{"status": 1, "startAt": 1}))
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close(ctx)
+	var res []model.Auction
+	err = cur.All(ctx, &res)
+	return res, err
+}

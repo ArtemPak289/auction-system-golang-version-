@@ -20,17 +20,14 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	st, err := store.New(ctx, cfg.MongoURI, cfg.Database)
+	st, err := store.New(ctx, cfg.MongoURI, cfg.Database, cfg.UsersDB)
 	if err != nil {
 		log.Fatalf("db connect: %v", err)
 	}
 	defer st.Close(context.Background())
 
 	userClient := client.NewUserClient(cfg.UsersvcURL, cfg.InternalToken)
-	svc := service.New(st, userClient, service.AdminConfig{
-		AdminToken:    cfg.AdminToken,
-		InternalToken: cfg.InternalToken,
-	})
+	svc := service.New(st)
 	srv := server.New(cfg, svc, st, userClient)
 
 	httpSrv := &http.Server{
