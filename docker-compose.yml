@@ -3,13 +3,13 @@ services:
     image: mongo:7
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--setParameter", "diagnosticDataCollectionEnabled=false"]
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo_data:/data/db
-      - ./docker/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
+      - ./docker/mongo-init.js:/mongo-init.js:ro
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ ping: 1 })"]
-      interval: 15s
+      test: ["CMD", "mongosh", "--quiet", "/mongo-init.js"]
+      interval: 5s
       timeout: 5s
       retries: 20
       start_period: 5s
@@ -22,10 +22,10 @@ services:
       - PORT=8081
       - MONGO_URI=mongodb://mongo:27017
       - MONGO_DB=usersvc
-      - INTERNAL_TOKEN=secret-internal
-      - ADMIN_TOKEN=changeme-admin
+      - INTERNAL_TOKEN=${INTERNAL_TOKEN:?Set INTERNAL_TOKEN}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:?Set ADMIN_TOKEN}
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
     depends_on:
       mongo:
         condition: service_healthy
@@ -39,11 +39,11 @@ services:
       - MONGO_URI=mongodb://mongo:27017
       - MONGO_DB=auctionsvc
       - USERSVC_URL=http://usersvc:8081
-      - INTERNAL_TOKEN=secret-internal
-      - ADMIN_TOKEN=changeme-admin
+      - INTERNAL_TOKEN=${INTERNAL_TOKEN:?Set INTERNAL_TOKEN}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:?Set ADMIN_TOKEN}
       - SCHEDULER_INTERVAL_MS=1000
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       usersvc:
         condition: service_started

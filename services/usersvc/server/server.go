@@ -71,11 +71,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) internalMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.InternalToken != "" {
-			if r.Header.Get("X-Internal-Token") != s.cfg.InternalToken {
-				shared.WriteError(w, http.StatusForbidden, "internal token required")
-				return
-			}
+		if s.cfg.InternalToken == "" || r.Header.Get("X-Internal-Token") != s.cfg.InternalToken {
+			shared.WriteError(w, http.StatusForbidden, "internal token required")
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -116,7 +114,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	if role == "" {
 		role = model.RoleBidder
 	}
-	if role == model.RoleAdmin && s.cfg.AdminToken != "" && r.Header.Get("X-Admin-Token") != s.cfg.AdminToken {
+	if strings.TrimSpace(body.Username) == "" || len(body.Username) > 120 || body.InitialBalance < 0 || (role != model.RoleBidder && role != model.RoleAdmin) {
+		shared.WriteError(w, 400, "invalid account details")
+		return
+	}
+	if role == model.RoleAdmin && (s.cfg.AdminToken == "" || r.Header.Get("X-Admin-Token") != s.cfg.AdminToken) {
 		shared.WriteError(w, http.StatusForbidden, "admin token required to create admin")
 		return
 	}
@@ -148,6 +150,7 @@ func (s *Server) handleDeposit(w http.ResponseWriter, r *http.Request) {
 		shared.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	updated.APIKey = ""
 	shared.WriteJSON(w, http.StatusOK, updated)
 }
 
@@ -163,6 +166,7 @@ func (s *Server) handlePortfolio(w http.ResponseWriter, r *http.Request) {
 		shared.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	p.User.APIKey = ""
 	shared.WriteJSON(w, http.StatusOK, p)
 }
 

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Edition — Gift auctions</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="logo"><i>✺</i> Edition</a>
+      <div class="tools">
+        <button id="create" hidden>+ New auction</button
+        ><button id="user">Sign in</button>
+      </div>
+    </header>
+    <main>
+      <div id="alert" role="alert"></div>
+      <section id="catalog">
+        <div class="mast">
+          <div>
+            <small>COLLECTIBLE GIFTS &nbsp; / &nbsp; AUCTIONS</small>
+            <h1>The saleroom</h1>
+          </div>
+          <p>
+            Bid on limited editions.<br />Each round awards the highest bids.
+          </p>
+        </div>
+        <nav>
+          <div id="filters">
+            <button data-state="" aria-pressed="true">All</button
+            ><button data-state="running">Live</button
+            ><button data-state="scheduled">Upcoming</button
+            ><button data-state="ended">Closed</button>
+          </div>
+          <input
+            id="search"
+            type="search"
+            aria-label="Search editions"
+            placeholder="Search editions"
+          />
+        </nav>
+        <div id="grid">Loading editions…</div>
+      </section>
+      <section id="detail" hidden>
+        <button id="back">← All auctions</button>
+        <div class="split">
+          <div>
+            <div id="art"></div>
+            <p id="desc"></p>
+          </div>
+          <div>
+            <small id="status"></small>
+            <h2 id="title"></h2>
+            <div id="terms"></div>
+            <p id="clock" role="timer"></p>
+            <button id="start" hidden>Start now</button>
+            <form id="bid" hidden>
+              <label id="bidLabel" for="amount">Your bid ($)</label>
+              <div class="inline">
+                <input type="number" step=".01" required id="amount" /><button>
+                  Place bid
+                </button>
+              </div>
+            </form>
+            <h3>Leading bids</h3>
+            <div id="rank"></div>
+            <h3>Round results</h3>
+            <div id="wins"></div>
+            <h3>Activity</h3>
+            <div id="feed"></div>
+          </div>
+        </div>
+      </section>
+      <footer>
+        Edition &nbsp; ✺ &nbsp; Practice auctions with simulated funds
+      </footer>
+    </main>
+    <dialog id="account">
+      <button class="close" aria-label="Close">×</button>
+      <div id="signedOut">
+        <h2>Welcome</h2>
+        <form id="signin">
+          <label>API key<input id="key" type="password" required /></label
+          ><button>Sign in</button>
+        </form>
+        <form id="signup">
+          <h3>Create bidder account</h3>
+          <label>Display name<input id="name" maxlength="50" required /></label
+          ><button>Get a key</button>
+        </form>
+      </div>
+      <div id="signedIn">
+        <h2 id="owner"></h2>
+        <p id="balance"></p>
+        <label id="save" hidden
+          >Save your key before leaving this page<input id="issued" readonly
+        /></label>
+        <form id="deposit">
+          <label
+            >Add practice funds ($)<input
+              id="funds"
+              type="number"
+              step=".01"
+              min=".01"
+              max="1000000"
+              required /></label
+          ><button>Add funds</button>
+        </form>
+        <button id="logout">Sign out</button>
+      </div>
+      <p role="alert"></p>
+    </dialog>
+    <dialog id="new">
+      <button class="close" aria-label="Close">×</button>
+      <h2>New auction</h2>
+      <form id="publish">
+        <label>Title<input name="title" maxlength="120" required /></label>
+        <label
+          >Description<textarea name="description" maxlength="1200"></textarea>
+        </label>
+        <div class="inline">
+          <label
+            >Editions<input
+              name="totalItems"
+              type="number"
+              min="1"
+              value="10"
+              required /></label
+          ><label
+            >Per round<input
+              name="itemsPerRound"
+              type="number"
+              min="1"
+              value="1"
+              required
+          /></label>
+        </div>
+        <div class="inline">
+          <label
+            >Base price ($)<input
+              name="basePrice"
+              type="number"
+              min=".01"
+              step=".01"
+              value="10"
+              required /></label
+          ><label
+            >Min. raise ($)<input
+              name="minIncrement"
+              type="number"
+              min=".01"
+              step=".01"
+              value="1"
+              required
+          /></label>
+        </div>
+        <label
+          >Start time (local, blank for now)<input
+            name="startAt"
+            type="datetime-local"
+        /></label>
+        <label
+          >Seconds per round<input
+            name="roundDurationSeconds"
+            type="number"
+            min="1"
+            value="300"
+            required /></label
+        ><button>Publish auction</button>
+      </form>
+      <p role="alert"></p>
+    </dialog>
+  </body>
+</html>
